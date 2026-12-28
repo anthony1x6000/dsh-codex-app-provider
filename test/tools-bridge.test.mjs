@@ -6,7 +6,11 @@ import { CodexAppServer } from '../lib/app-server.js'
 import { createSessionLog, ITEM_RECORD_TYPE } from '../lib/binding.js'
 import {
   DSH_CORE_TOOLS,
+  LAZY_CALL_TOOL,
+  LAZY_SEARCH_TOOL,
+  buildLazyToolPool,
   formatDynamicToolError,
+  handleLazyToolSearch,
   normalizeToolArguments,
   selectBridgeTools,
   toDynamicToolContent,
@@ -295,4 +299,138 @@ test('CodexAppServer sends experimentalApi capability when enabled', () => {
   const disabled = new CodexAppServer({ command: 'codex', experimentalApi: false, startupTimeoutMs: 5000 })
   assert.equal(disabled.experimentalApi, false)
   assert.deepEqual(disabled.initializeCapabilities(), {})
+})
+
+test('DSH_CORE_TOOLS omits apply_patch so Codex keeps its native patch tool', () => {
+  assert.ok(DSH_CORE_TOOLS.includes('apply_patch'))
+  const specs = selectBridgeTools([
+    { name: 'apply_patch', description: 'Patch files', parameters: { type: 'object' } },
+    { name: 'notion_search', description: 'Search', parameters: { type: 'object' } },
+  ], { bridgeTools: 'plugins' })
+  assert.deepEqual(specs.map(t => t.name), ['notion_search'])
+})
+
+test('lazy mode sends only compact meta-tools plus eager bridgeToolNames', () => {
+  const lazySpecs = selectBridgeTools(sampleTools, { bridgeTools: 'lazy' })
+  assert.deepEqual(lazySpecs.map(t => t.name), [LAZY_SEARCH_TOOL, LAZY_CALL_TOOL])
+  assert.ok(JSON.stringify(lazySpecs).length < 1000)
+
+  const withEager = selectBridgeTools(sampleTools, {
+    bridgeTools: 'lazy',
+    bridgeToolNames: ['subagent', 'notion_search'],
+    denyBridgeTools: ['notion_*'],
+  })
+  assert.deepEqual(withEager.map(t => t.name), [LAZY_SEARCH_TOOL, LAZY_CALL_TOOL, 'subagent'])
+})
+
+test('buildLazyToolPool and handleLazyToolSearch filter compactly and return exact schema', () => {
+  const pool = buildLazyToolPool([
+    ...sampleTools,
+    { name: 'apply_patch', description: 'Patch files', parameters: { type: 'object' } },
+    { name: LAZY_SEARCH_TOOL, description: 'Collision guard', parameters: { type: 'object' } },
+  ], { denyBridgeTools: ['cu_*'] })
+  assert.equal(pool.has('bash'), false)
+  assert.equal(pool.has('apply_patch'), false)
+  assert.equal(pool.has('cu_screenshot'), false)
+  assert.equal(pool.has(LAZY_SEARCH_TOOL), false)
+  assert.equal(pool.has('notion_search'), true)
+
+  const list = handleLazyToolSearch(pool, { query: 'notion' })
+  assert.equal(list.success, true)
+  assert.match(list.contentItems[0].text, /^notion_search — Search Notion$/)
+
+  const exact = handleLazyToolSearch(pool, { name: 'notion_search' })
+  assert.equal(exact.success, true)
+  const parsed = JSON.parse(exact.contentItems[0].text)
+  assert.equal(parsed.name, 'notion_search')
+  assert.deepEqual(parsed.inputSchema, { type: 'object', properties: { query: { type: 'string' } } })
+
+  const missing = handleLazyToolSearch(pool, { name: 'bash' })
+  assert.equal(missing.success, false)
+})
+
+test('CodexAppAdapter executes lazy dsh_tool_search and dsh_tool_call with allowlist enforcement', async () => {
+  const executed = []
+  const session = makeSession()
+  const agent = { id: 'agent-1', session }
+  const server = makeMockServer()
+  const adapter = new CodexAppAdapter({
+    config: {
+      bridgeTools: 'lazy',
+      bridgeToolNames: ['subagent'],
+      denyBridgeTools: ['cu_*'],
+      defaultContextWindow: 200_000,
+      maxOutputTokens: 0,
+      requestTimeoutMs: 10_000,
+      recordLimitBytes: 8192,
+      sandboxMode: 'inherit',
+      approvalPolicy: 'inherit',
+    },
+    supervisor: { acquire: async () => server },
+    sessionLog: { append() {}, readThread: () => undefined, writeThread() {} },
+    resolveSession: () => session,
+    resolveAgent: () => agent,
+    describeSession: () => ({ events: [], sandboxMode: 'workspace-write', approvalPolicy: 'ask' }),
+    executeTool: async (call) => {
+      executed.push(call)
+      return { content: [{ type: 'text', text: `ran ${call.name}` }] }
+    },
+  })
+
+  for await (const _ of adapter.stream({
+    model: 'gpt-5',
+    sessionId: session.id,
+    tools: sampleTools,
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }],
+  })) { /* drain */ }
+
+  const startCall = server.requests.find(r => r.method === 'thread/start')
+  assert.deepEqual(startCall.params.dynamicTools.map(t => t.name), [LAZY_SEARCH_TOOL, LAZY_CALL_TOOL, 'subagent'])
+
+  const lazyToolPool = buildLazyToolPool(sampleTools, { bridgeToolNames: ['subagent'], denyBridgeTools: ['cu_*'] })
+  const context = {
+    session,
+    agent,
+    approvalPolicy: 'ask',
+    threadId: 'thr-1',
+    allowedTools: new Set([LAZY_SEARCH_TOOL, LAZY_CALL_TOOL, 'subagent']),
+    lazyToolPool,
+    signal: undefined,
+  }
+
+  const found = await adapter.handleServerRequest(
+    { id: 10, method: 'item/tool/call', params: { threadId: 'thr-1', tool: LAZY_SEARCH_TOOL, arguments: { prefix: 'notion_' }, callId: 'c10' } },
+    context,
+  )
+  assert.equal(found.success, true)
+  assert.match(found.contentItems[0].text, /notion_search/)
+
+  const called = await adapter.handleServerRequest(
+    { id: 11, method: 'item/tool/call', params: { threadId: 'thr-1', tool: LAZY_CALL_TOOL, arguments: { name: 'notion_search', arguments: { query: 'dsh' } }, callId: 'c11' } },
+    context,
+  )
+  assert.deepEqual(called, { success: true, contentItems: [{ type: 'inputText', text: 'ran notion_search' }] })
+  assert.equal(executed[0].name, 'notion_search')
+  assert.equal(executed[0].argumentsJson, '{"query":"dsh"}')
+
+  const denied = await adapter.handleServerRequest(
+    { id: 12, method: 'item/tool/call', params: { threadId: 'thr-1', tool: LAZY_CALL_TOOL, arguments: { name: 'cu_screenshot', arguments: {} }, callId: 'c12' } },
+    context,
+  )
+  assert.equal(denied.success, false)
+  assert.match(denied.contentItems[0].text, /not bridged/i)
+
+  const core = await adapter.handleServerRequest(
+    { id: 13, method: 'item/tool/call', params: { threadId: 'thr-1', tool: LAZY_CALL_TOOL, arguments: { name: 'bash', arguments: { cmd: 'ls' } }, callId: 'c13' } },
+    context,
+  )
+  assert.equal(core.success, false)
+  assert.match(core.contentItems[0].text, /not bridged/i)
+
+  const meta = await adapter.handleServerRequest(
+    { id: 14, method: 'item/tool/call', params: { threadId: 'thr-1', tool: LAZY_CALL_TOOL, arguments: { name: LAZY_CALL_TOOL, arguments: {} }, callId: 'c14' } },
+    context,
+  )
+  assert.equal(meta.success, false)
+  assert.match(meta.contentItems[0].text, /not bridged/i)
 })
