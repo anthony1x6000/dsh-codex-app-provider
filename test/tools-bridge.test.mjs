@@ -207,7 +207,7 @@ test('CodexAppAdapter passes dynamicTools on thread/start only and skips them on
   const itemRecords = appended.filter(r => r.type === ITEM_RECORD_TYPE && r.data.kind === 'dynamicToolCall')
   assert.equal(itemRecords.length, 2)
   assert.equal(itemRecords[0].data.title, 'Tool notion_search')
-  assert.ok(chunks.some(c => c.type === 'text-delta' && c.text.includes('notion_search')))
+  assert.equal(chunks.some(c => c.type === 'text-delta'), false, 'tool activity is a card, not reply text')
 
   server.requests.length = 0
   for await (const _ of adapter.stream({
