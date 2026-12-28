@@ -80,6 +80,9 @@ dsh --profile web --dump-config | Select-String -Context 0,3 'codex-app'
 | `recordLimitBytes` | `8192` | 单条活动记录（命令输出、diff、plan）的截断长度 |
 | `sandboxMode` | `inherit` | `inherit` / `read-only` / `workspace-write` / `danger-full-access`，部署级覆盖 |
 | `approvalPolicy` | `inherit` | `inherit` / `ask` / `never`，部署级覆盖 |
+| `bridgeTools` | `plugins` | 通过 `dynamicTools` + `item/tool/call` 暴露给 Codex 的 DSH 工具范围：`plugins`（默认，跳过与 Codex 内置工具重复的核心工具，保留插件工具与 `subagent` 等跨路由工具）/ `all` / `none` |
+| `bridgeToolNames` | `[]` | 在 `bridgeTools: plugins` 下强制透传的核心工具名列表 |
+| `denyBridgeTools` | `[]` | 要排除的工具名或 `prefix*` 模式 |
 
 ### 审批模式映射
 
@@ -152,13 +155,13 @@ DSH session  ──(plugin:codex-app/thread 记录)──►  Codex thread id
 
 ## 4. 已知限制
 
-1. **Codex 的工具不经过 DSH**。Codex 自己执行 shell / apply_patch / MCP。DSH 的工具表不会传给它，所以「在 DSH 里用 Codex 调 DSH 工具」做不到。工具活动以会话记录形式可见，但不参与 DSH 的 tool-call 流。
+1. **DSH 工具桥接使用实验性 `dynamicTools` 协议**：启动时启用 `capabilities.experimentalApi = true`（`bridgeTools: none` 时关闭），在 `thread/start` 传入过滤后的 DSH 工具并在 `item/tool/call` 中交由 `ctx.tools.execute()` 执行（保留 DSH 沙箱、审批与图片返回）。由于 Codex `thread/resume` 不接受新的 `dynamicTools`，已有 thread 仍沿用创建时的工具快照；新增或移除插件后需新建会话生效。Codex 内置 shell / `apply_patch` / MCP 仍由 Codex 自己执行。
 2. **DSH 的 system prompt 不转发**。Codex 用自己 thread 的 instructions（含 `AGENTS.md`、skills 等）。想让 Codex 知道 DSH 侧规则，请写进工作区的 `AGENTS.md`。
 3. **图片/文件附件不转发**，文本里会出现 `[image attachment omitted…]` 占位。
 4. **一个 Codex thread 一个模型**。切换模型会对同一个 thread 发 `thread/resume` + `model` 覆盖；Codex 允许，但历史里旧轮次仍是旧模型生成的。
 5. **fork 的 DSH session 会沿用父 session 的 thread**。因为映射记录随 fork 的 seed 一起复制。要独立历史，删掉该 session 的 `plugin:codex-app/thread` 记录或新建 session。
 6. **`thread/read` 返回空 `turns`**，这是 Codex 的已知行为；要看历史必须 `thread/resume`（provider 内部就是这么做的）。
-7. **`item/permissions/requestApproval` 一律授予空权限**（等价于拒绝额外授权），`item/tool/call`（动态工具）返回失败，`account/chatgptAuthTokens/refresh` 与 `attestation/generate` 返回 JSON-RPC error。这几条路径当前用不到；一旦 Codex 版本启用它们会显式报错而不是静默卡住。
+7. **`item/permissions/requestApproval` 一律授予空权限**（等价于拒绝额外授权），`account/chatgptAuthTokens/refresh` 与 `attestation/generate` 返回 JSON-RPC error。`item/tool/call` 按 `threadId` 路由到当前回合，仅放行本回合 `bridgeTools` 允许的工具，结果以 `inputText` / `inputImage` 返回给 Codex。
 8. **崩溃瞬间的 turn 会丢**：DSH 侧的那一轮会以 `STREAM_CLOSED` 失败，重试会 resume 同一个 thread，但 Codex 里那半轮已产生的输出不会回灌到 DSH。这是「历史只在 Codex」的代价。
 
 ---

@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run unit tests
+        run: node --test test/*.test.mjs
+      - name: Syntax check lib
+        run: node --check lib/index.js lib/adapter.js lib/app-server.js lib/tools.js lib/binding.js lib/policy.js lib/supervisor.js lib/codex-command.js
