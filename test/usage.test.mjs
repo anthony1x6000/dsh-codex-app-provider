@@ -20,6 +20,7 @@ test('rate limits map to the 5-hour and weekly windows the other meters use', ()
   assert.equal(snap.windows.fiveHour.percent, 12)
   assert.equal(snap.windows.fiveHour.resetsAt, new Date(1798516480 * 1000).toISOString())
   assert.equal(snap.windows.weekly.percent, 40)
+  assert.deepEqual(snap.groups[0].buckets.map(({ window, percent }) => [window, percent]), [['5h', 12], ['weekly', 40]])
 })
 
 test('a plan with only a weekly window is not mislabelled as 5-hour', () => {

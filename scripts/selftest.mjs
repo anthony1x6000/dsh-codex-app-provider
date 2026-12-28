@@ -20,10 +20,11 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { CodexAppAdapter, extractUserText, mapTokenUsage } from '../lib/adapter.js'
+import { CodexAppAdapter, mapTokenUsage } from '../lib/adapter.js'
 import { CodexAppServer } from '../lib/app-server.js'
 import { createSessionLog, stripLongPathPrefix, THREAD_RECORD_TYPE } from '../lib/binding.js'
 import { probeCodexVersion, resolveCodexCommand } from '../lib/codex-command.js'
+import { buildTurnInput } from '../lib/input.js'
 import { CodexSupervisor } from '../lib/supervisor.js'
 
 // --------------------------------------------------------------- test harness
@@ -45,6 +46,11 @@ function check(condition, label, detail) {
   }
   failures += 1
   console.log(`  FAIL ${label}${detail === undefined ? '' : ` — ${String(detail)}`}`)
+}
+
+/** The prompt text a fresh thread would receive. */
+async function promptOf(messages, options) {
+  return (await buildTurnInput(messages, { fresh: true, ...options })).map(item => item.text).join('\n')
 }
 
 /** Print a section header. */
@@ -218,11 +224,11 @@ try {
   check(mapped.usage?.cacheWriteTokens === 5, 'usage: cache write maps to cacheWriteTokens')
   check(mapped.usage?.reasoningTokens === 4, 'usage: reasoning output maps to reasoningTokens')
   check(mapped.contextWindow === 475000, 'usage: modelContextWindow is surfaced')
-  check(extractUserText([
+  check(await promptOf([
     { role: 'user', content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } },
     { role: 'user', content: [{ type: 'text', text: 'injected context' }], source: { kind: 'runtime-context' } },
   ]) === 'first', 'request projection: runtime-context injections are not forwarded')
-  check(extractUserText([
+  check(await promptOf([
     { role: 'user', content: [{ type: 'text', text: 'the real task' }], source: { kind: 'user' } },
     { role: 'user', content: [{ type: 'text', text: '<skill catalog>' }], source: { kind: 'skill-catalog', form: 'catalog' } },
   ]) === 'the real task', 'request projection: a trailing skill-catalog injection does not replace the task')
@@ -230,14 +236,14 @@ try {
     { role: 'user', content: [{ type: 'text', text: 'Say exactly: PING-OK' }], source: { kind: 'user' } },
     { role: 'user', content: [{ type: 'text', text: '<system-reminder>\nA skill is a reusable set of task-specific instructions.\n<available_skills>…</available_skills>' }] },
   ]
-  check(extractUserText(leadBug) === 'Say exactly: PING-OK',
+  check(await promptOf(leadBug) === 'Say exactly: PING-OK',
     'request projection: a source-less <system-reminder> skill list never becomes the prompt',
-    JSON.stringify(extractUserText(leadBug)))
-  check(extractUserText(leadBug, { allowInjected: true }) === 'Say exactly: PING-OK',
+    JSON.stringify(await promptOf(leadBug)))
+  check(await promptOf(leadBug) === 'Say exactly: PING-OK',
     'request projection: the fallback path also rejects <…> system blocks')
-  check(extractUserText([
+  check(await promptOf([
     { role: 'user', content: [{ type: 'text', text: 'Generate a title' }], source: { kind: 'dsh-session-title-llm' } },
-  ], { allowInjected: true }) === 'Generate a title', 'request projection: auxiliary calls accept their own prompt kind')
+  ], { keepUnsourced: true }) === 'Generate a title', 'request projection: auxiliary calls accept their own prompt kind')
   check(stripLongPathPrefix('\\\\?\\C:\\x\\y.jsonl') === 'C:\\x\\y.jsonl', 'rollout path: long-path prefix is stripped')
 
   section('codex app-server handshake')
