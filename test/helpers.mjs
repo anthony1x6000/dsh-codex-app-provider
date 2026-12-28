@@ -31,7 +31,8 @@ export function makeServer({ turns = [], responses = {} } = {}) {
       if (method === 'thread/resume') return { thread: { id: params.threadId, turns: [] } }
       if (method === 'turn/start') {
         const script = turns.shift() ?? (() => {})
-        queueMicrotask(async () => {
+        // After the caller has seen the turn/start response, as over a real pipe.
+        setImmediate(async () => {
           await script(server)
           server.emit('turn/completed', { turn: { id: 'turn-1', status: 'completed', ...server.terminal } })
         })
