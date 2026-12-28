@@ -26,8 +26,11 @@ const sampleTools = [
   { name: 'blender_render', description: 'Render scene', parameters: null },
 ]
 
-test('selectBridgeTools defaults to plugins mode and omits DSH core twins', () => {
-  const specs = selectBridgeTools(sampleTools, {})
+test('selectBridgeTools defaults to lazy meta-tools and plugins mode omits DSH core twins', () => {
+  const defaultSpecs = selectBridgeTools(sampleTools, {})
+  assert.deepEqual(defaultSpecs.map(tool => tool.name), [LAZY_SEARCH_TOOL, LAZY_CALL_TOOL])
+
+  const specs = selectBridgeTools(sampleTools, { bridgeTools: 'plugins' })
   const names = specs.map(tool => tool.name)
   assert.ok(DSH_CORE_TOOLS.includes('bash'))
   assert.deepEqual(names, ['subagent', 'notion_search', 'cu_screenshot', 'blender_render'])
