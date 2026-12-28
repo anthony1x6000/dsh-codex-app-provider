@@ -80,8 +80,8 @@ dsh --profile web --dump-config | Select-String -Context 0,3 'codex-app'
 | `recordLimitBytes` | `8192` | 单条活动记录（命令输出、diff、plan）的截断长度 |
 | `sandboxMode` | `inherit` | `inherit` / `read-only` / `workspace-write` / `danger-full-access`，部署级覆盖 |
 | `approvalPolicy` | `inherit` | `inherit` / `ask` / `never`，部署级覆盖 |
-| `bridgeTools` | `plugins` | 通过 `dynamicTools` + `item/tool/call` 暴露给 Codex 的 DSH 工具范围：`plugins`（默认，跳过与 Codex 内置工具重复的核心工具，保留插件工具与 `subagent` 等跨路由工具）/ `all` / `none` |
-| `bridgeToolNames` | `[]` | 在 `bridgeTools: plugins` 下强制透传的核心工具名列表 |
+| `bridgeTools` | `lazy` | 通过 `dynamicTools` + `item/tool/call` 暴露给 Codex 的 DSH 工具范围：`lazy`（默认，仅暴露 `dsh_tool_search` 与 `dsh_tool_call` 两个极简元工具按需发现和调用，大幅降低 token 开销；`bridgeToolNames` 可额外直连暴露）/ `plugins`（跳过与 Codex 内置工具重复的核心工具，保留插件工具与 `subagent` 等跨路由工具）/ `all` / `none` |
+| `bridgeToolNames` | `[]` | 在 `bridgeTools: plugins` / `lazy` 下强制直连透传的工具名列表 |
 | `denyBridgeTools` | `[]` | 要排除的工具名或 `prefix*` 模式 |
 
 ### 审批模式映射
