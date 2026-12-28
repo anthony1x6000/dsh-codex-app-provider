@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-app-provider",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Persistent Codex App Server LLM provider for DeepSeek Harness: one long-lived `codex app-server` process, one Codex thread per DSH session, transcript kept in Codex's own rollout files",
   "type": "module",
   "main": "lib/index.js",
@@ -22,7 +22,9 @@
     },
     "client": {
       "platform": "web",
+      "immediately": true,
       "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-client-ui-settings"
       ]

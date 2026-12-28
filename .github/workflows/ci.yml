@@ -16,4 +16,4 @@ jobs:
       - name: Run unit tests
         run: node --test test/*.test.mjs
       - name: Syntax check lib
-        run: node --check lib/index.js lib/adapter.js lib/app-server.js lib/tools.js lib/binding.js lib/policy.js lib/supervisor.js lib/codex-command.js
+        run: for file in lib/*.js scripts/*.mjs; do node --check "$file"; done

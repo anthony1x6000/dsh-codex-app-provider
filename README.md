@@ -69,6 +69,7 @@ Then select `Codex (App Server)` in **Settings → Models**, or set the default 
 | `command` | `codex` | Codex executable. Can be a bare name (resolved via `PATH`), an absolute path to an `.exe`, or a `.cmd`. See “Executable resolution” below |
 | `codexHome` | unset | `CODEX_HOME`. When unset, Codex's own default is used (`%USERPROFILE%\.codex` on Windows). **History visibility depends on this directory** |
 | `cwd` | unset | Working directory for the Codex thread. When unset, the DSH session's `cwd` is used (recommended) |
+| `models` | unset | Models the picker offers; edited from **Settings → Models**. Unset = every model Codex reports. A list is an exact allowlist, in order |
 | `displayName` | `Codex (App Server)` | Name shown in the model picker |
 | `defaultContextWindow` | `200000` | Conservative value used until the app-server reports the real window. The real value comes from `thread/tokenUsage/updated.modelContextWindow` and is cached per model once reported |
 | `maxOutputTokens` | `0` | 0 = do not materialize `maxTokens` to DSH. A positive value is exposed as `defaultMaxTokens` |
@@ -122,21 +123,21 @@ The startup log prints the resolution result:
 ```
 DSH session  ──(plugin:codex-app/thread record)──►  Codex thread id
      │                                                 │
-     │  turn/start(input = latest human message)        │
+     │  turn/start(input = unseen messages)             │
      └──────────► codex app-server (long-lived singleton) ──────────┘
                         │
                         ├── item/agentMessage/delta      → text-delta
                         ├── item/reasoning/*Delta        → reasoning-delta
                         ├── thread/tokenUsage/updated    → usage + contextWindow
-                        ├── item/completed(tool)         → session plugin record
+                        ├── item/started|completed(tool) → DSH tool card
                         └── turn/completed               → finish
 ```
 
-**Only the latest human message is sent.** On every turn DSH assembles the full history into `options.messages`, but Codex already has this thread's history; sending it again would duplicate context. So the provider takes only the last message with `source.kind === 'user'` from the request as `turn/start.input`, and Codex's thread supplies the history.
+**Codex gets what it has not seen.** Its thread already holds the history, so a resumed turn sends only the unanswered user messages (images and file paths included) plus any turns another provider served in between. A fresh thread — the first turn, after DSH compaction, or after `/codex-fresh` — is seeded with the whole DSH conversation. Messages queued while a turn runs are sent into it with `turn/steer`.
 
-**DSH's system prompt / tool list is not forwarded.** Codex has its own set of instructions and tools; mixing them would make them conflict. Accordingly, Codex executes tools without going through DSH's tool executor — this is a design choice, not a defect.
+**DSH's system prompt is not forwarded**, except the `AGENTS.md` instructions, which go to Codex as `developerInstructions`. Codex runs its own tools; DSH records them as tool cards and never executes them again.
 
-**What is in the session log**: only 4 kinds of `plugin:` records, none visible to the model, all with `ignorable: true` (required by DSH's persistent reader for unknown event types):
+**What is in the session log**: tool cards, plus 4 kinds of `plugin:` records, none visible to the model, all with `ignorable: true` (required by DSH's persistent reader for unknown event types):
 
 | Record type | Content |
 |---|---|
@@ -154,8 +155,8 @@ Conversation text is **not** stored here — see the assertion `no conversation 
 ## 4. Known limitations
 
 1. **DSH tool bridging uses the experimental `dynamicTools` protocol**: startup enables `capabilities.experimentalApi = true` (disabled when `bridgeTools: none`), passes the filtered DSH tools in `thread/start`, and executes them through `ctx.tools.execute()` in `item/tool/call` (preserving DSH sandboxing, approvals, and image returns). Because Codex `thread/resume` does not accept new `dynamicTools`, existing threads keep the tool snapshot from when they were created; adding or removing plugins requires a new session to take effect. Codex's built-in shell / `apply_patch` / MCP are still executed by Codex itself.
-2. **DSH's system prompt is not forwarded**. Codex uses its own thread instructions (including `AGENTS.md`, skills, etc.). To make Codex aware of DSH-side rules, put them in the workspace's `AGENTS.md`.
-3. **Image/file attachments are not forwarded**; a `[image attachment omitted…]` placeholder appears in the text.
+2. **DSH's system prompt is not forwarded**, only its `AGENTS.md` instructions.
+3. **Codex's own sub-agents appear as cards**, not as DSH child sessions. Use the bridged `subagent` tool for those.
 4. **One Codex thread, one model**. Switching models sends `thread/resume` + a `model` override to the same thread; Codex allows it, but older turns in the history were still generated by the old model.
 5. **A forked DSH session inherits the parent session's thread** because the mapping record is copied with the fork seed. For independent history, delete that session's `plugin:codex-app/thread` record or create a new session.
 6. **`thread/read` returns an empty `turns`**; this is known Codex behavior. To see history you must `thread/resume` (which is what the provider does internally).
@@ -277,20 +278,19 @@ dsh-codex-app-provider/
 | `codex app-server failed to start: ENOENT` | `command` resolution failed. Set `command` to the absolute path of `codex.exe`, or confirm `codex --version` runs from `PATH` |
 | `MISSING_CREDENTIAL` is unrelated to Codex | That is an error from DSH's default provider; point `agent-default-model` at `codex-app` |
 | Turn immediately fails with `CODEX_TURN_FAILED` and a 401 | There is no `auth.json` in `CODEX_HOME`. Use the real `~/.codex`, or put `config.toml` + `auth.json` there |
-| Replies go off topic (for example, always talking about some skill) | Check whether DSH context injection is being treated as the prompt; `extractUserText` already filters `runtime-context`/`skill-catalog`/`<system-reminder>`. If problems remain, set `DSH_CODEX_APP_DEBUG=1` to inspect the projection log |
+| Replies go off topic (for example, always talking about some skill) | Check whether DSH context injection is being treated as the prompt; `lib/input.js` already filters `runtime-context`/`skill-catalog`/`<system-reminder>`. If problems remain, set `DSH_CODEX_APP_DEBUG=1` to inspect the projection log |
 | Desktop app cannot see history | The two sides have different `CODEX_HOME` values |
 | Context breaks in DSH | Check whether the session log has `plugin:codex-app/thread`; if it is missing, the session was treated as an auxiliary call (`purpose` non-empty) or never ran as a main session |
 
 ---
 
-## 6. Settings page and progress display (0.2.0)
+## 8. In the DSH interface
 
-The plugin now ships a client bundle that adds a read-only tab under **Settings → Plugins → Codex App Server**:
+- **Settings → Models → Codex**: one checkbox per model Codex reports, saved without a restart.
+- **Usage pill under the composer**: 5-hour and weekly plan usage while the session uses Codex; click it for reset times. Served from `GET /codex-usage.json` and to other plugins as the `codexUsage` service.
+- **Tool cards**: commands, patches, MCP calls, web searches, bridged DSH tools and plan updates.
+- **Questions**: Codex's `requestUserInput` opens a DSH question. Secret questions are left unanswered, because DSH logs answers.
+- **Commands**: `/codex-login`, `/codex-login status`, `/codex-fresh`.
+- **Settings → Plugins → Codex App Server**: read-only load status.
 
-- Reads the host's `pluginInventory` and shows whether this provider is in the Loader, its entryId, fiberPhase, and enabled state;
-- Provides a “Refresh status” button;
-- Does not write config, add host routes, or modify other plugins.
-
-Codex's `commandExecution` / `fileChange` / `mcpToolCall` items are still written to `plugin:codex-app/item` session records; the adapter also projects them into activity text blocks in the reply (`▸ $ command`, `✓/✗ command completed`, file change list), so you can see what Codex is doing in the conversation instead of only seeing the final answer.
-
-> Note: activity is a text projection, not a DSH `tool-call` block; this prevents the DSH agent from executing a fabricated tool call.
+`settingsNs` must stay equal to the row id `codex-app` in `cordis.patch.yml`; otherwise the Models page hides the provider.
