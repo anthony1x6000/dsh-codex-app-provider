@@ -32,6 +32,7 @@
     "node": ">=22.19.0"
   },
   "scripts": {
+    "test": "node --test test/*.test.mjs",
     "selftest": "node scripts/selftest.mjs",
     "resilience": "node scripts/resilience.mjs",
     "contract": "node scripts/contract.mjs",
