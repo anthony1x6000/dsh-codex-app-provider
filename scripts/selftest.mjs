@@ -20,7 +20,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { CodexAppAdapter, mapTokenUsage } from '../lib/adapter.js'
+import { CodexAppAdapter } from '../lib/adapter.js'
+import { mapTokenUsage } from '../lib/stats.js'
 import { CodexAppServer } from '../lib/app-server.js'
 import { createSessionLog, stripLongPathPrefix, THREAD_RECORD_TYPE } from '../lib/binding.js'
 import { probeCodexVersion, resolveCodexCommand } from '../lib/codex-command.js'

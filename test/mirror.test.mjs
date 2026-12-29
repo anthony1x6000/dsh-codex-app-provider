@@ -261,6 +261,29 @@ test('each request of the turn and its subagents is counted once', async () => {
   ])
 })
 
+test('a subagent session records its context window and how full it is, live', async () => {
+  const tokens = (inputTokens, modelContextWindow) => ({ modelContextWindow, last: { inputTokens, outputTokens: 5, cachedInputTokens: 0, cacheWriteInputTokens: 0, totalTokens: inputTokens + 5 } })
+  const server = makeServer({ turns: [(s) => {
+    item(s, 'started', { id: 'a1', type: 'subAgentActivity', kind: 'started', agentThreadId: 'child-1', agentPath: '/root/a', model: 'gpt-6-luna' })
+    startChild(s)
+    s.emit('thread/tokenUsage/updated', { ...CHILD, tokenUsage: tokens(100, 258400) })
+    item(s, 'started', { ...command, id: 'k1' }, CHILD)
+    item(s, 'completed', { ...command, id: 'k1', status: 'completed', exitCode: 0, aggregatedOutput: 'hi' }, CHILD)
+    item(s, 'completed', { id: 'm1', type: 'agentMessage', text: 'done' }, CHILD)
+    s.emit('thread/tokenUsage/updated', { ...CHILD, tokenUsage: tokens(200, 258400) })
+    endChild(s)
+  }] })
+  const { host, session, run } = setup(server)
+  await run()
+  await settle()
+  const [child] = host.children
+  assert.deepEqual(child.events.filter(event => event.type === 'request/context').map(event => event.data), [{ provider: 'codex-app', model: 'gpt-6-luna', contextWindow: 258400 }])
+  const messages = child.events.filter(event => event.type === 'assistant/message')
+  assert.deepEqual(messages.map(event => event.data.usage?.totalTokens), [105, 205])
+  assert.equal(messages.at(-1).data.message.content[0].text, 'done')
+  assert.equal(session.events.some(event => event.type === 'request/context'), false)
+})
+
 test('loading the provider starts Codex, and a missing Codex is harmless', async () => {
   let started = 0
   const ctx = { effect: run => run(), llm: { registerAdapter: () => () => {} } }
