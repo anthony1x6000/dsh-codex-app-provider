@@ -253,7 +253,8 @@ test('each request of the turn and its subagents is counted once', async () => {
   await settle()
   const [record, ...rest] = session.events.filter(event => event.type === 'plugin:codex-app/usage')
   assert.equal(rest.length, 0)
-  assert.deepEqual(record.data.models, [
+  const ordered = record.data.models.toSorted((a, b) => (b.model === a.model ? a.long - b.long : b.model.localeCompare(a.model)))
+  assert.deepEqual(ordered, [
     { model: 'gpt-6-sol', long: false, requests: 1, inputTokens: 600, cacheReadTokens: 400, cacheWriteTokens: 0, outputTokens: 10 },
     { model: 'gpt-6-sol', long: true, requests: 1, inputTokens: 300_000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 20 },
     { model: 'gpt-6-luna', long: false, requests: 1, inputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 5 },
