@@ -168,3 +168,63 @@ test('agent instructions reach the Codex thread', async () => {
   await setup({ server }).run([user('Start every reply with a name', 'agent-instructions'), user('hi')])
   assert.equal(server.requests.find(request => request.method === 'thread/start').params.developerInstructions, 'Start every reply with a name')
 })
+
+test('workspace-write enables networkAccess by default and honors networkAccess: false', async () => {
+  const defaultServer = makeServer()
+  await setup({ server: defaultServer }).run()
+  assert.equal(defaultServer.requests.find(request => request.method === 'turn/start').params.sandboxPolicy.networkAccess, true)
+
+  const offlineServer = makeServer()
+  await setup({ server: offlineServer, config: { ...baseConfig, networkAccess: false } }).run()
+  assert.equal(offlineServer.requests.find(request => request.method === 'turn/start').params.sandboxPolicy.networkAccess, false)
+
+  const readOnlyServer = makeServer()
+  const session = makeSession()
+  await setup({
+    server: readOnlyServer,
+    session,
+    describeSession: () => ({ events: session.events, sandboxMode: 'read-only', approvalPolicy: 'ask' }),
+  }).run()
+  assert.equal(readOnlyServer.requests.find(request => request.method === 'turn/start').params.sandboxPolicy.networkAccess, false)
+})
+
+test('mid-turn token usage updates synthetic assistant messages and request/context without duplicating', async () => {
+  const command = { id: 'c1', type: 'commandExecution', command: 'echo hi' }
+  const server = makeServer({ turns: [(s) => {
+    s.emit('thread/tokenUsage/updated', {
+      tokenUsage: {
+        modelContextWindow: 258400,
+        last: { inputTokens: 1200, cachedInputTokens: 200, cacheWriteInputTokens: 0, outputTokens: 50, totalTokens: 1250 },
+      },
+    })
+    s.emit('thread/tokenUsage/updated', {
+      tokenUsage: {
+        modelContextWindow: 258400,
+        last: { inputTokens: 1500, cachedInputTokens: 500, cacheWriteInputTokens: 0, outputTokens: 60, totalTokens: 1560 },
+      },
+    })
+    item(s, 'started', command)
+    item(s, 'completed', { ...command, status: 'completed', exitCode: 0, aggregatedOutput: 'hi' })
+  }] })
+  const { session, run } = setup({ server })
+  session.append('request/context', { provider: 'codex-app', model: 'gpt-a', contextWindow: 200000 })
+  await run()
+  const contexts = session.events.filter(event => event.type === 'request/context')
+  assert.deepEqual(contexts.map(event => event.data.contextWindow), [200000, 258400])
+  const synthetic = session.events.find(event => event.type === 'assistant/message')
+  assert.deepEqual(synthetic.data.usage, { inputTokens: 1000, outputTokens: 60, totalTokens: 1560, cacheReadTokens: 500 })
+})
+
+test('contextCompaction items are recorded without triggering a DSH thread reset', async () => {
+  const server = makeServer({ turns: [(s) => {
+    item(s, 'started', { id: 'cc1', type: 'contextCompaction' })
+    item(s, 'completed', { id: 'cc1', type: 'contextCompaction' })
+  }] })
+  const { session, run } = setup({ server })
+  await run()
+  await run()
+  assert.equal(server.requests.filter(request => request.method === 'thread/start').length, 1)
+  const compactionItems = session.events.filter(event => event.type === 'plugin:codex-app/item' && event.data.kind === 'contextCompaction')
+  assert.equal(compactionItems.length, 2)
+  assert.equal(compactionItems[0].data.title, 'Context compaction')
+})

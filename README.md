@@ -79,6 +79,7 @@ Then select `Codex (App Server)` in **Settings → Models**, or set the default 
 | `recordLimitBytes` | `8192` | Truncation limit for a single activity record (command output, diff, plan) |
 | `sandboxMode` | `inherit` | `inherit` / `read-only` / `workspace-write` / `danger-full-access`; deployment-level override |
 | `approvalPolicy` | `inherit` | `inherit` / `ask` / `never`; deployment-level override |
+| `networkAccess` | `true` | Allow network access inside `workspace-write` sandboxes (for `gh`, `git`, etc.). `read-only` always stays offline |
 | `bridgeTools` | `lazy` | Scope of DSH tools exposed to Codex via `dynamicTools` + `item/tool/call`: `lazy` (default; exposes only the two minimal meta-tools `dsh_tool_search` and `dsh_tool_call` to discover and call tools on demand, greatly reducing token overhead; `bridgeToolNames` can expose additional tools directly) / `plugins` (skips core tools that duplicate Codex built-ins, keeping plugin tools and cross-route tools such as `subagent`) / `all` / `none` |
 | `bridgeToolNames` | `[]` | Tool names explicitly passed through directly under `bridgeTools: plugins` / `lazy` |
 | `denyBridgeTools` | `[]` | Tool names or `prefix*` patterns to exclude |
@@ -90,7 +91,7 @@ DSH's two axes map directly onto Codex's two axes:
 | DSH sandbox mode | Codex `SandboxPolicy` |
 |---|---|
 | `read-only` | `{ type: 'readOnly', networkAccess: false }` |
-| `workspace-write` | `{ type: 'workspaceWrite', writableRoots: [session.cwd], networkAccess: false }` |
+| `workspace-write` | `{ type: 'workspaceWrite', writableRoots: [session.cwd], networkAccess: config.networkAccess }` (default `true`) |
 | `danger-full-access` | `{ type: 'dangerFullAccess' }` |
 
 | DSH approval policy | Codex `AskForApproval` | Approval request handling |
@@ -137,7 +138,9 @@ DSH session  ──(plugin:codex-app/thread record)──►  Codex thread id
 
 **DSH's system prompt is not forwarded**, except the `AGENTS.md` instructions, which go to Codex as `developerInstructions`. Codex runs its own tools; DSH records them as tool cards and never executes them again.
 
-**GitHub CLI credentials reach Codex shell commands.** Codex normally filters environment variables whose names contain `TOKEN`, so `GH_TOKEN`, `GITHUB_TOKEN`, and `GH_ENTERPRISE_TOKEN` would be missing from shell commands even when the DSH process has them. The provider adds only the GitHub CLI token variables present in its environment to Codex's shell allowlist; other key, secret, and token variables remain filtered. The DSH process must already receive the GitHub token for this to apply.
+**GitHub CLI credentials and network access reach Codex shell commands.** `workspace-write` passes `networkAccess: true` by default (matching DSH's own `workspace-write` file policy) so tools like `gh` and `git` can reach GitHub using `~/.config/gh/hosts.yml`; set `networkAccess: false` to block sandbox networking. Codex also filters environment variables whose names contain `TOKEN`, so `GH_TOKEN`, `GITHUB_TOKEN`, and `GH_ENTERPRISE_TOKEN` are added to Codex's shell allowlist whenever present in the DSH process environment while other key, secret, and token variables remain filtered.
+
+**Live context occupancy and compaction visibility.** Each `thread/tokenUsage/updated` notification updates the latest usage stamped onto subsequent tool-call pairing `assistant/message` events (so DSH's context meter and token usage update live during long multi-tool turns instead of staying blank until `turn/completed`) and appends a `request/context` event whenever Codex reports a different `modelContextWindow`. Codex `contextCompaction` items are logged as `plugin:codex-app/item` records without resetting the Codex thread.
 
 **What is in the session log**: tool cards, plus 4 kinds of `plugin:` records, none visible to the model, all with `ignorable: true` (required by DSH's persistent reader for unknown event types):
 
