@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-app-provider",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Persistent Codex App Server LLM provider for DeepSeek Harness: one long-lived `codex app-server` process, one Codex thread per DSH session, transcript kept in Codex's own rollout files",
   "type": "module",
   "main": "lib/index.js",
@@ -41,7 +41,8 @@
     "link-host": "node scripts/link-host.mjs"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.1"
+    "@deepseek-ai/schemastery": "^3.18.1",
+    "zod": "^4.0.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.4 <5",
