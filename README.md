@@ -90,7 +90,7 @@ DSH's two axes map directly onto Codex's two axes:
 | DSH sandbox mode | Codex `SandboxPolicy` |
 |---|---|
 | `read-only` | `{ type: 'readOnly', networkAccess: false }` |
-| `workspace-write` | `{ type: 'workspaceWrite', writableRoots: [session.cwd], networkAccess: false }` |
+| `workspace-write` | `{ type: 'workspaceWrite', writableRoots: [session.cwd], networkAccess: true }` |
 | `danger-full-access` | `{ type: 'dangerFullAccess' }` |
 
 | DSH approval policy | Codex `AskForApproval` | Approval request handling |
@@ -99,6 +99,8 @@ DSH's two axes map directly onto Codex's two axes:
 | `ask` | `on-request` | Forwarded to DSH's `approval.request()`; `allowed-once→accept`, `rejected/unavailable→decline`, `cancelled→cancel` |
 
 `inherit` follows the `sandbox/mode` / `approval/policy` events in the session log; when neither is present it uses DSH's conservative defaults (`workspace-write` + `ask`). **`read-only` always denies command execution and file-change approvals**, regardless of approval policy.
+
+Workspace-write sessions allow outbound network access so CLI tools such as `gh` can reach GitHub. Codex's legacy `workspaceWrite` policy exposes this as a boolean rather than a per-host allowlist, so this permits outbound access beyond GitHub while the filesystem remains limited to the session workspace. Read-only sessions keep network access disabled.
 
 ### Executable resolution
 
