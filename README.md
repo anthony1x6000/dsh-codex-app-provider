@@ -137,6 +137,8 @@ DSH session  ──(plugin:codex-app/thread record)──►  Codex thread id
 
 **DSH's system prompt is not forwarded**, except the `AGENTS.md` instructions, which go to Codex as `developerInstructions`. Codex runs its own tools; DSH records them as tool cards and never executes them again.
 
+**GitHub CLI credentials reach Codex shell commands.** Codex normally filters environment variables whose names contain `TOKEN`, so `GH_TOKEN`, `GITHUB_TOKEN`, and `GH_ENTERPRISE_TOKEN` would be missing from shell commands even when the DSH process has them. The provider adds only the GitHub CLI token variables present in its environment to Codex's shell allowlist; other key, secret, and token variables remain filtered. The DSH process must already receive the GitHub token for this to apply.
+
 **What is in the session log**: tool cards, plus 4 kinds of `plugin:` records, none visible to the model, all with `ignorable: true` (required by DSH's persistent reader for unknown event types):
 
 | Record type | Content |
