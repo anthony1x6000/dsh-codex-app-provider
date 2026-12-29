@@ -17,12 +17,23 @@ export function makeSession(id = 's1', cwd = '/work') {
 export function makeServer({ turns = [], responses = {} } = {}) {
   const requests = []
   const notify = new Set()
+  const handlers = new Set()
+  const closers = new Set()
   const server = {
     alive: true,
     requests,
     emit(method, params) {
       for (const listener of [...notify]) listener({ method, params: { threadId: 'thr-1', turnId: 'turn-1', ...params } })
     },
+    /** Send a server request; undefined when no handler claims it. */
+    async ask(method, params) {
+      for (const handler of [...handlers]) {
+        const answer = await handler({ id: 1, method, params })
+        if (answer !== undefined) return answer
+      }
+      return undefined
+    },
+    die() { for (const closer of [...closers]) closer(new Error('exited')) },
     async request(method, params) {
       requests.push({ method, params })
       const response = responses[method]
@@ -41,8 +52,8 @@ export function makeServer({ turns = [], responses = {} } = {}) {
       return {}
     },
     onNotification(listener) { notify.add(listener); return () => notify.delete(listener) },
-    onServerRequest() { return () => {} },
-    onClose() { return () => {} },
+    onServerRequest(handler) { handlers.add(handler); return () => handlers.delete(handler) },
+    onClose(closer) { closers.add(closer); return () => closers.delete(closer) },
   }
   return server
 }

@@ -28,3 +28,14 @@ test('the pill shows only while the session uses Codex', () => {
   assert.equal(render('claude-code'), null)
   assert.notEqual(render('codex-app'), null)
 })
+
+test('the pill shows the session price, and says so when a model has none', () => {
+  const Meter = loadClient().slots.find(entry => entry.name === 'conversation.composer.dock').component
+  const render = (stats) => {
+    const node = Meter({ useProjection: key => (key === 'codexSessionStats' ? stats : { next: { provider: 'codex-app' } }) })
+    return JSON.stringify(node.type(node.props))
+  }
+  assert.match(render({ costUsd: 0.12345, requests: 2, models: [] }), /\$0\.1235/)
+  assert.match(render({ costUsd: null, requests: 2, models: [] }), /price n\/a/)
+  assert.doesNotMatch(render(null), /\$0|price n\/a/)
+})
