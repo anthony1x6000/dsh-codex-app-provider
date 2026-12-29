@@ -78,6 +78,9 @@ check(typeof adapter.resolveModel === 'function', 'adapter exposes resolveModel(
 check(typeof adapter.prepareCall === 'function', 'adapter exposes prepareCall()')
 check(typeof adapter.providerInfo === 'function', 'adapter exposes providerInfo()')
 check(typeof adapter.providerRetryPolicy === 'function', 'adapter exposes providerRetryPolicy()')
+for (const method of Object.getOwnPropertyNames(LlmAdapter.prototype).filter(key => key !== 'constructor')) {
+  check(typeof adapter[method] === 'function', `adapter exposes the host's ${method}()`)
+}
 check(CodexAppAdapter.provider === 'codex-app', 'the registered provider id is codex-app', CodexAppAdapter.provider)
 
 const real = new CodexAppAdapter({

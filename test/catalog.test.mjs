@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 
 import { CodexAppAdapter } from '../lib/adapter.js'
@@ -71,4 +74,35 @@ test('the settings namespace is the config row id, or the Models page hides the 
   assert.deepEqual(emitted, [['llm/models-updated', 'codex-app']])
   dispose()
   assert.ok(calls.adapterGone && calls.discoveryGone && calls.directoryGone)
+})
+
+test('the adapter answers every question the DSH runtime asks an adapter', () => {
+  const { adapter } = makeAdapter()
+  // The token meter calls this on every measurement; a throw there disables all compaction.
+  assert.equal(adapter.imageRequestPricing('codex-app', 'gpt-a'), undefined)
+  assert.deepEqual(adapter.imageRequestTarget('codex-app', 'gpt-a', { width: 4, height: 3, bytes: 99 }), {
+    width: 4, height: 3, maxImageBytes: 99, imageTargetBytes: 99,
+  })
+})
+
+test('the context window comes from Codex\'s own model cache until a turn reports it', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'codex-home-'))
+  try {
+    writeFileSync(join(home, 'models_cache.json'), JSON.stringify({ models: [
+      { slug: 'gpt-a', context_window: 500_000, effective_context_window_percent: 95 },
+      { slug: 'gpt-b', context_window: 272_000 },
+      { slug: 'gpt-c' },
+    ] }))
+    const { adapter } = makeAdapter({ codexHome: home, defaultContextWindow: 1_000 })
+    const windowOf = async model => (await adapter.resolveModel('codex-app', model)).context.contextWindow
+    assert.equal(await windowOf('gpt-a'), 475_000)
+    assert.equal(await windowOf('gpt-b'), 272_000)
+    assert.equal(await windowOf('gpt-c'), 1_000)
+    adapter.contextWindows.set('gpt-a', 400_000)
+    assert.equal(await windowOf('gpt-a'), 400_000)
+    writeFileSync(join(home, 'models_cache.json'), 'not json')
+    assert.equal(await windowOf('gpt-b'), 1_000)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
 })

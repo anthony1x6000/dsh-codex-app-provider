@@ -71,7 +71,7 @@ Then select `Codex (App Server)` in **Settings → Models**, or set the default 
 | `cwd` | unset | Working directory for the Codex thread. When unset, the DSH session's `cwd` is used (recommended) |
 | `models` | unset | Models the picker offers; edited from **Settings → Models**. Unset = every model Codex reports. A list is an exact allowlist, in order |
 | `displayName` | `Codex (App Server)` | Name shown in the model picker |
-| `defaultContextWindow` | `200000` | Conservative value used until the app-server reports the real window. The real value comes from `thread/tokenUsage/updated.modelContextWindow` and is cached per model once reported |
+| `defaultContextWindow` | `200000` | Used only when the window is unknown. The real value comes from `thread/tokenUsage/updated.modelContextWindow`; until a turn reports it, from `$CODEX_HOME/models_cache.json`. DSH compacts by this number |
 | `maxOutputTokens` | `0` | 0 = do not materialize `maxTokens` to DSH. A positive value is exposed as `defaultMaxTokens` |
 | `startupTimeoutMs` | `30000` | `initialize` handshake timeout |
 | `requestTimeoutMs` | `120000` | Timeout for a single control request (`thread/*`, `turn/start`, `model/list`) |
