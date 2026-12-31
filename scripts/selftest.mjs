@@ -296,6 +296,25 @@ try {
     'both turns used the same Codex thread (no per-request process or thread)',
     JSON.stringify([...distinctThreads]))
 
+  section('DSH compaction — Codex condenses the same thread')
+  const surface = [
+    { role: 'user', content: [{ type: 'text', text: 'Reply with exactly this token and nothing else: SELFTEST-ALPHA-7Q.' }], source: { kind: 'user' } },
+    { role: 'assistant', content: [{ type: 'text', text: first.text }], source: { kind: 'model', provider: 'codex-app' } },
+  ]
+  let checkpoint = ''
+  for await (const chunk of adapter.stream({
+    provider: 'codex-app', model, sessionId: 'selftest-session', purpose: 'compaction', signal: new AbortController().signal,
+    messages: [...surface, { role: 'user', content: [{ type: 'text', text: 'Summarize the conversation.' }] }],
+  })) if (chunk.type === 'text-delta') checkpoint += chunk.text
+  check(checkpoint.length > 0, 'compaction returned a checkpoint text')
+  const third = await runTurn('Which exact token did you reply with in your very first message? Answer with only that token.', model)
+  console.log(`  text        ${JSON.stringify(third.text)}`)
+  console.log(`  usage       ${JSON.stringify(third.usage)}`)
+  check(third.text.includes('SELFTEST-ALPHA-7Q'), 'the condensed thread still knows the first turn', JSON.stringify(third.text))
+  check((third.usage?.cacheReadTokens ?? 0) > 0, 'the turn after compaction reads from cache')
+  check(new Set(appended.filter(record => record.type === THREAD_RECORD_TYPE).map(record => record.data.threadId)).size === 1,
+    'the thread id is unchanged after compaction')
+
   section('thread/resume — history lives in Codex')
   const resumed = await server.request('thread/resume', { threadId }, { timeoutMs: 120_000 })
   const turns = resumed?.thread?.turns ?? []
