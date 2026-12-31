@@ -134,7 +134,7 @@ DSH session  ──(plugin:codex-app/thread record)──►  Codex thread id
                         └── turn/completed               → finish
 ```
 
-**Codex gets what it has not seen.** Its thread already holds the history, so a resumed turn sends only the unanswered user messages (images and file paths included) plus any turns another provider served in between. A fresh thread — the first turn, after DSH compaction, or after `/codex-fresh` — is seeded with the whole DSH conversation. Messages queued while a turn runs are sent into it with `turn/steer`.
+**Codex gets what it has not seen.** Its thread already holds the history, so a resumed turn sends only the unanswered user messages (images and file paths included) plus any turns another provider served in between. A fresh thread — the first turn, after `/codex-fresh`, or when Codex no longer has the old one — is seeded with the whole DSH conversation. Messages queued while a turn runs are sent into it with `turn/steer`.
 
 **DSH's system prompt is not forwarded**, except the `AGENTS.md` instructions, which go to Codex as `developerInstructions`. Codex runs its own tools; DSH records them as tool cards and never executes them again.
 
@@ -153,7 +153,9 @@ DSH session  ──(plugin:codex-app/thread record)──►  Codex thread id
 
 Conversation text is **not** stored here — see the assertion `no conversation text is stored in the DSH session log` in `scripts/selftest.mjs`.
 
-**Auxiliary call isolation**: one-off LLM calls such as `session-title` and `compaction` (with `options.purpose` or without `sessionId`) run on a temporary thread with `ephemeral: true` and are deleted with `thread/delete` afterward, never polluting the session thread.
+**DSH compaction is Codex's own compaction.** When DSH compacts a session (`/compact`, idle or pressure), the provider runs `thread/compact/start` on the session's thread, so the thread id and the warm cache stay. Codex keeps its condensed history encrypted, so DSH's checkpoint is a short recap of the newest messages, cut without a model call; it is only read when another provider takes over or the thread is lost. A failed compaction fails with `NATIVE_COMPACTION` and leaves the thread as it was. A failed `thread/resume` starts a new thread only when Codex reports the old one missing.
+
+**Auxiliary call isolation**: one-off LLM calls such as `session-title` (with `options.purpose` or without `sessionId`) run on a temporary thread with `ephemeral: true` and are deleted with `thread/delete` afterward, never polluting the session thread.
 
 ---
 

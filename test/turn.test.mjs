@@ -134,28 +134,109 @@ test('failures carry DSH codes and readable messages', async () => {
   }
 })
 
-test('compaction and /codex-fresh start a new thread seeded with the DSH history', async () => {
-  const server = makeServer()
+const summarize = { role: 'user', content: [{ type: 'text', text: 'Summarize the above' }] }
+const count = (server, method) => server.requests.filter(request => request.method === method).length
+const compacts = (end = { status: 'completed' }) => ({ 'thread/compact/start': () => {
+  setImmediate(() => {
+    server.emit('turn/started', { turn: { id: 'compact-1' } })
+    if (end.status === 'completed') item(server, 'completed', { id: 'cc1', type: 'contextCompaction' })
+    server.emit('turn/completed', { turn: { id: 'compact-1', ...end } })
+  })
+  return {}
+} })
+let server
+const textOf = chunks => chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('')
+const checkpoint = text => user(`preamble <compacted-summary>${text}</compacted-summary>`, 'compact-checkpoint')
+
+test('DSH compaction condenses the same Codex thread and the next turn stays on it', async () => {
+  server = makeServer({ responses: compacts() })
+  const { session, run } = setup({ server })
+  await run()
+  const chunks = await run([user('build it'), assistant('built'), summarize], { purpose: 'compaction' })
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+  assert.deepEqual(server.requests.find(request => request.method === 'thread/compact/start').params, { threadId: 'thr-1' })
+  const summary = textOf(chunks)
+  assert.match(summary, /build it[\s\S]*built/)
+  assert.doesNotMatch(summary, /Summarize the above/)
+  session.append('compaction/summary', { provider: 'codex-app' })
+  await run([checkpoint(summary), user('next')])
+  assert.equal(count(server, 'thread/start'), 1)
+  assert.equal(server.requests.findLast(request => request.method === 'thread/resume').params.threadId, 'thr-1')
+  assert.deepEqual(server.requests.findLast(request => request.method === 'turn/start').params.input.map(entry => entry.text), ['next'])
+})
+
+test('a repeated compaction before the next turn condenses the thread only once', async () => {
+  server = makeServer({ responses: compacts() })
+  const { run } = setup({ server })
+  await run()
+  await run([user('a'), assistant('b'), summarize], { purpose: 'compaction' })
+  await run([user('a'), assistant('b'), summarize], { purpose: 'compaction' })
+  assert.equal(count(server, 'thread/compact/start'), 1)
+  await run()
+  await run([user('a'), assistant('b'), summarize], { purpose: 'compaction' })
+  assert.equal(count(server, 'thread/compact/start'), 2)
+})
+
+test('a failed Codex compaction fails the DSH compaction and keeps the thread', async () => {
+  server = makeServer({ responses: compacts({ status: 'failed', error: { message: 'nope' } }) })
+  const { run } = setup({ server })
+  await run()
+  await assert.rejects(run([user('a'), assistant('b'), summarize], { purpose: 'compaction' }), /nope/)
+  await run()
+  assert.equal(count(server, 'thread/start'), 1)
+})
+
+test('a checkpoint holding turns Codex never saw is sent to the same thread', async () => {
+  server = makeServer({ responses: compacts() })
+  const { run } = setup({ server })
+  await run()
+  const earlier = textOf(await run([user('a'), assistant('b'), summarize], { purpose: 'compaction' }))
+  await run([checkpoint(earlier), user('a2')])
+  const summary = textOf(await run([checkpoint(earlier), assistant('claude did it', 'claude-code'), summarize], { purpose: 'compaction' }))
+  await run([checkpoint(summary), user('next')])
+  assert.equal(count(server, 'thread/start'), 1)
+  assert.match(server.requests.findLast(request => request.method === 'turn/start').params.input[0].text, /claude did it[\s\S]*next/)
+})
+
+test('another provider\'s checkpoint reaches the same thread', async () => {
+  server = makeServer()
+  const { session, run } = setup({ server })
+  await run()
+  session.append('compaction/summary', { provider: 'claude-code' })
+  await run([checkpoint('SUMMARY'), user('next')])
+  assert.equal(count(server, 'thread/start'), 1)
+  assert.match(server.requests.findLast(request => request.method === 'turn/start').params.input[0].text, /SUMMARY[\s\S]*next/)
+})
+
+test('only a thread Codex no longer has is replaced', async () => {
+  let failure = 'timed out'
+  server = makeServer({ responses: { 'thread/resume': () => { throw new Error(failure) } } })
+  const { run } = setup({ server })
+  await run()
+  await assert.rejects(run(), /timed out/)
+  assert.equal(count(server, 'thread/start'), 1)
+  failure = 'no rollout found for thread id thr-1'
+  await run([user('a'), assistant('b'), user('c')])
+  assert.equal(count(server, 'thread/start'), 2)
+  assert.match(server.requests.findLast(request => request.method === 'turn/start').params.input[0].text, /a[\s\S]*b[\s\S]*c/)
+})
+
+test('/codex-fresh starts a new thread seeded with the DSH history', async () => {
+  server = makeServer()
   const { adapter, session, run } = setup({ server })
-  const started = () => server.requests.filter(request => request.method === 'thread/start').length
   await run()
-  await run()
-  assert.equal(started(), 1)
-  session.append('compaction/summary', {})
-  await run([user('SUMMARY', 'compact-checkpoint'), assistant('kept'), user('next')])
-  assert.equal(started(), 2)
-  assert.match(server.requests.findLast(request => request.method === 'turn/start').params.input[0].text, /SUMMARY[\s\S]*kept/)
   adapter.startFresh(session.id)
+  await run([user('one'), assistant('two'), user('three')])
+  assert.equal(count(server, 'thread/start'), 2)
+  assert.match(server.requests.findLast(request => request.method === 'turn/start').params.input[0].text, /one[\s\S]*two[\s\S]*three/)
   await run()
-  assert.equal(started(), 3)
-  await run()
-  assert.equal(started(), 3)
+  assert.equal(count(server, 'thread/start'), 2)
 })
 
 test('auxiliary calls see the whole conversation and the caller system prompt', async () => {
   const server = makeServer()
   const { run } = setup({ server })
-  await run([user('question'), assistant('answer'), { role: 'user', content: [{ type: 'text', text: 'Summarize the above' }] }], { purpose: 'compaction', system: 'Be brief' })
+  await run([user('question'), assistant('answer'), summarize], { purpose: 'compaction', system: 'Be brief' })
   const start = server.requests.find(request => request.method === 'thread/start').params
   assert.equal(start.ephemeral, true)
   assert.equal(start.developerInstructions, 'Be brief')
